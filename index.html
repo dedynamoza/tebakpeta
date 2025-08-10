@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tebak Peta — Final</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+
+<style>
+  :root{
+    --bg:#081026;
+    --panel:#0f1724;
+    --accent:#16a34a;
+    --muted:rgba(255,255,255,0.08);
+    --glass: rgba(255,255,255,0.03);
+  }
+  html,body,#map{ height:100%; margin:0; padding:0; }
+  body{
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial;
+    background: linear-gradient(180deg,#041022 0%, #07132a 100%);
+    color:#e6eef8;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* Layout */
+  .app {
+    display:flex;
+    gap:12px;
+    height:100vh;
+    padding:12px;
+    box-sizing:border-box;
+  }
+  .sidebar{
+    width:260px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+    border-radius:12px;
+    padding:16px;
+    box-shadow: 0 10px 30px rgba(2,6,23,0.7);
+    border:1px solid var(--muted);
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+  }
+  .sidebar h1{ font-size:18px; margin:0 0 4px 0; color:#fff; }
+  .modes { display:flex; flex-direction:column; gap:8px; }
+  .mode-btn {
+    background:transparent; color:#eaf5ee; border:1px solid rgba(255,255,255,0.06);
+    padding:10px 12px; border-radius:8px; cursor:pointer; font-weight:700;
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  .mode-btn.active { background:linear-gradient(90deg,#064e3b,#10b981); color:#02140b; border-color:rgba(16,185,129,0.95); transform:translateY(-2px); }
+  .meta { font-size:13px; color:rgba(255,255,255,0.8); margin-top:8px; }
+  .controls { display:flex; gap:8px; margin-top:8px; }
+  .small-btn { padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.06); background:transparent; color:#eaf5ee; cursor:pointer; }
+
+  /* Map container */
+  #map {
+    flex:1;
+    border-radius:12px;
+    overflow:hidden;
+    border:1px solid var(--muted);
+    box-shadow: 0 10px 30px rgba(2,6,23,0.6);
+    position:relative;
+  }
+
+  /* Score */
+  .score {
+    position:absolute; right:24px; top:24px;
+    background:var(--glass); padding:10px 14px; border-radius:10px;
+    font-weight:800; color:#000000; border:1px solid rgba(255,255,255,0.04);
+    box-shadow: 0 8px 18px rgba(2,6,23,0.45); z-index:1500;
+  }
+
+  /* Popup quiz (centered, above map) */
+  #quizOverlay {
+    position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(63, 242, 242, 0.221); z-index:9999;
+  }
+  #quizCard {
+    width:380px; max-width:92%;
+    background: transparent;
+    border-radius:14px; padding:18px; color:#030303;
+    box-shadow: 0 20px 60px rgba(2,6,23,0.7);
+    border:1px solid rgba(255,255,255,0.04);
+    transform:translateY(-8px); opacity:0;
+    animation: popIn 360ms ease-out forwards;
+    position:relative;
+    overflow:hidden;
+  }
+  @keyframes popIn { to { transform:translateY(0); opacity:1; } }
+
+  /* Card header */
+  .qc-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .qc-title { font-weight:800; font-size:18px; margin:0; }
+  .qc-sub { font-size:13px; opacity:0.85; margin-top:6px; color:rgba(0, 0, 0, 0.85); }
+
+  /* Close X */
+  .qc-close {
+    background:transparent; border:none; color:rgb(0, 0, 0); font-weight:800; font-size:18px; cursor:pointer;
+    padding:6px 8px; border-radius:8px;
+  }
+  .qc-close:hover { background: rgba(255,255,255,0.02); }
+
+  /* Options grid */
+  .options { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:14px; }
+  .opt {
+    background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+    border:1px solid rgba(255,255,255,0.04);
+    padding:10px; border-radius:10px; cursor:pointer; font-weight:700; text-align:center;
+    transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
+  }
+  .opt:hover { transform: translateY(-6px); box-shadow: 0 12px 30px rgba(14,165,233,0.08); background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.02)); }
+
+  .opt.correct { background: linear-gradient(180deg,#064e3b,#10b981); color:#04140a; border-color:rgba(16,185,129,0.9); }
+  .opt.wrong { background: linear-gradient(180deg,#3b0f0f,#f43f5e); color:#fff; }
+
+  .qc-footer { margin-top:14px; display:flex; gap:8px; justify-content:flex-end; }
+  .btn-secondary { background:transparent; border:1px solid rgba(255,255,255,0.06); padding:8px 12px; border-radius:8px; color:#eaf5ee; cursor:pointer; }
+  .btn-primary { background:linear-gradient(90deg,#10b981,#16a34a); border:none; padding:9px 14px; border-radius:8px; color:#02140b; font-weight:800; cursor:pointer; }
+
+  /* Floating effect for hovered shape (CSS class applied to path/element) */
+  .floating-lift {
+    transform: translateY(-8px) scale(1.01);
+    filter: drop-shadow(0 20px 30px rgba(16,185,129,0.12));
+    transition: transform 220ms ease, filter 220ms ease;
+  }
+
+  /* small help text */
+  .help { font-size:13px; color:rgba(255,255,255,0.75); margin-top:6px; }
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="sidebar">
+      <h1>Tebak Peta — Pilih Mode</h1>
+      <div class="modes">
+        <button class="mode-btn active" data-mode="benua">Tebak Benua</button>
+        <button class="mode-btn" data-mode="negara">Tebak Negara</button>
+        <button class="mode-btn" data-mode="pulau">Tebak Pulau</button>
+        
+      </div>
+
+      
+
+      <div class="controls">
+        <button id="btn-reset" class="small-btn">Reset</button>
+        <button id="btn-random" class="small-btn">Acak Posisi</button>
+      </div>
+
+    
+    </div>
+
+    <div id="map"></div>
+    <div class="score" id="score">Score: 0</div>
+  </div>
+
+  <!-- Quiz overlay -->
+  <div id="quizOverlay" aria-hidden="true">
+    <div id="quizCard" role="dialog" aria-modal="true">
+      <div class="qc-header">
+        <div>
+          <div class="qc-title" id="qcTitle">Pertanyaan</div>
+          <div class="qc-sub" id="qcSub">Pilih jawaban yang benar</div>
+        </div>
+        <div>
+          <button class="qc-close" id="qcClose" title="Tutup (X)">✕</button>
+        </div>
+      </div>
+
+      <div class="options" id="qcOptions"></div>
+
+      <div class="qc-footer" style="margin-top:12px;">
+        <button class="btn-secondary" id="qcRetry" style="display:none">Coba Lagi</button>
+        <button class="btn-secondary" id="qcSkip">Lewati</button>
+      </div>
+    </div>
+  </div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/*
+  Tebak Peta — Final
+  - Modes: benua, negara, pulau, provinsi
+  - Hover => floating effect (applies CSS class to underlying SVG path)
+  - Click => show centered quiz overlay (A..D). X to close.
+  - Correct => color green, +100. Wrong => show retry.
+  - Sounds via WebAudio.
+*/
+
+/* ---------- Config / GeoJSON URLs ---------- */
+/* NOTE: if any fetch fails due to CORS, run via local server */
+const GEO = {
+  benua:  'https://gist.githubusercontent.com/hrbrmstr/91ea5cc9474286c72838/raw/continents.json', // fallback handled
+  negara: 'https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson',
+  pulau:  'https://raw.githubusercontent.com/superpikar/indonesia-geojson/master/indonesia-province-simple.json', // provinces as islands approx
+  provinsi:'https://raw.githubusercontent.com/cahyadsn/indonesia-geojson/master/provinsi.geojson'
+};
+
+/* Fallback minimal continents if remote unavailable */
+const FALLBACK_CONTINENTS = {
+  "type":"FeatureCollection","features":[
+    {"type":"Feature","properties":{"name":"Asia"},"geometry":{"type":"Polygon","coordinates":[[[40,5],[180,5],[180,80],[40,80],[40,5]]]}},
+    {"type":"Feature","properties":{"name":"Afrika"},"geometry":{"type":"Polygon","coordinates":[[[ -20,-35],[60,-35],[60,38],[-20,38],[-20,-35]]]}},
+    {"type":"Feature","properties":{"name":"Eropa"},"geometry":{"type":"Polygon","coordinates":[[[-25,35],[45,35],[45,71],[-25,71],[-25,35]]]}},
+    {"type":"Feature","properties":{"name":"Australia"},"geometry":{"type":"Polygon","coordinates":[[[110,-50],[180,-50],[180,-10],[110,-10],[110,-50]]]}},
+    {"type":"Feature","properties":{"name":"Amerika Utara"},"geometry":{"type":"Polygon","coordinates":[[[-170,5],[-50,5],[-50,80],[-170,80],[-170,5]]]}},
+    {"type":"Feature","properties":{"name":"Amerika Selatan"},"geometry":{"type":"Polygon","coordinates":[[[-90,-60],[-30,-60],[-30,15],[-90,15],[-90,-60]]]}},
+    {"type":"Feature","properties":{"name":"Antartika"},"geometry":{"type":"Polygon","coordinates":[[[-180,-90],[180,-90],[180,-60],[-180,-60],[-180,-90]]]}}
+  ]
+};
+
+/* ---------- Map init ---------- */
+const map = L.map('map', {preferCanvas:true}).setView([2.0, 115.0], 3);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{ attribution:'', maxZoom:18 }).addTo(map);
+
+/* ---------- State ---------- */
+let currentMode = 'benua';
+let geoLayer = null;
+let score = 0;
+let guessed = new Set(); // track guessed features by unique id (or name)
+const scoreEl = document.getElementById('score');
+const overlay = document.getElementById('quizOverlay');
+const qcOptions = document.getElementById('qcOptions');
+const qcTitle = document.getElementById('qcTitle');
+const qcSub = document.getElementById('qcSub');
+const qcClose = document.getElementById('qcClose');
+const qcRetry = document.getElementById('qcRetry');
+const qcSkip = document.getElementById('qcSkip');
+
+/* ---------- Audio (WebAudio short tones) ---------- */
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function tone(freq, dur=0.12, type='sine', gain=0.12){
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.value = gain;
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start();
+  setTimeout(()=> o.stop(), dur*1000);
+}
+function playClick(){ tone(900,0.06,'square',0.06); }
+function playCorrect(){ tone(880,0.16,'sine',0.14); setTimeout(()=>tone(1320,0.12,'sine',0.12),120); }
+function playWrong(){ tone(220,0.28,'sawtooth',0.12); }
+
+/* ---------- Helpers ---------- */
+function normalizeName(s){
+  if(!s) return '';
+  return String(s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w\s]/g,'').replace(/\s+/g,' ');
+}
+function pickFeatureName(feature){
+  const p = feature.properties || {};
+  // try common fields
+  return p.name || p.ADMIN || p.NAME || p.PROVINSI || p.NAME_1 || p.NAMA || p.kabupaten || p.Regency || Object.values(p).find(v=> typeof v === 'string' && v.length>2) || 'Unknown';
+}
+function shuffle(arr){ return arr.slice().sort(()=>Math.random()-0.5); }
+
+/* ---------- UI: sidebar mode buttons ---------- */
+document.querySelectorAll('.mode-btn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    document.querySelectorAll('.mode-btn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    const m = btn.getAttribute('data-mode');
+    setMode(m);
+  });
+});
+document.getElementById('btn-reset').addEventListener('click', ()=> resetGame());
+document.getElementById('btn-random').addEventListener('click', ()=> {
+  // random center & zoom for fun
+  map.setView([ (Math.random()*140)-70, (Math.random()*360)-180 ], Math.floor(Math.random()*3)+2);
+});
+
+/* ---------- Quiz overlay controls ---------- */
+qcClose.addEventListener('click', ()=> { hideQuiz(); });
+qcSkip.addEventListener('click', ()=> { hideQuiz(); });
+qcRetry.addEventListener('click', ()=> {
+  qcRetry.style.display = 'none';
+  createOptions(lastQuestion.correctName, lastQuestion.allOptions);
+});
+
+/* ---------- Track last question context ---------- */
+let lastQuestion = { feature: null, correctName:'', allOptions:[] };
+
+/* ---------- Floating effect for hover ---------- */
+function applyHoverEffects(layer, featureId){
+  layer.on('mouseover', (e)=>{
+    // ignore if already guessed
+    if(guessed.has(featureId)) return;
+    try{
+      const el = layer.getElement && layer.getElement();
+      if(el) el.classList.add('floating-lift');
+    }catch(e){}
+    layer.setStyle({ weight:2.4, fillOpacity:0.92 });
+  });
+  layer.on('mouseout', (e)=>{
+    try{
+      const el = layer.getElement && layer.getElement();
+      if(el) el.classList.remove('floating-lift');
+    }catch(e){}
+    // do not override if guessed (guessed stays green)
+    if(guessed.has(featureId)){
+      layer.setStyle({ weight:1.2 });
+    } else {
+      layer.setStyle(defaultStyle());
+    }
+  });
+}
+
+/* ---------- Styles ---------- */
+function defaultStyle(){ return { color:'#000', weight:1, fillColor:'#ffffff', fillOpacity:0.86, opacity:1 }; }
+function highlightStyle(){ return { color:'#0b4f2b', weight:1.8, fillColor:'#cfeedf', fillOpacity:0.98 }; }
+function correctStyle(){ return { color:'#064e3b', weight:1.2, fillColor:'#10b981', fillOpacity:0.95 }; }
+
+/* ---------- Loading GeoJSON & wiring features ---------- */
+async function fetchGeoOrFallback(url, fallback=null){
+  try{
+    const r = await fetch(url);
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const j = await r.json();
+    return j;
+  }catch(err){
+    console.warn('fetch failed', url, err);
+    if(fallback) return fallback;
+    throw err;
+  }
+}
+
+async function setMode(mode){
+  currentMode = mode;
+  // reset score & guessed set? We'll keep score but you can reset manually.
+  if(geoLayer) { map.removeLayer(geoLayer); geoLayer = null; }
+  guessed.clear();
+
+  // choose URL according to mode
+  let url = GEO.benua;
+  if(mode === 'benua') url = GEO.benua;
+  else if(mode === 'negara') url = GEO.negara;
+  else if(mode === 'pulau') url = GEO.pulau;
+  else if(mode === 'provinsi') url = GEO.provinsi;
+
+  // show small loading overlay using Leaflet control
+  const loadCtrl = L.control({position:'topleft'});
+  loadCtrl.onAdd = function(){ const d = L.DomUtil.create('div'); d.innerText='Loading...'; d.style.padding='6px 10px'; d.style.background='rgba(0,0,0,0.45)'; d.style.color='#fff'; d.style.borderRadius='6px'; return d; };
+  loadCtrl.addTo(map);
+
+  try{
+    let data = await fetchGeoOrFallback(url, mode === 'benua' ? FALLBACK_CONTINENTS : null);
+    // guard: ensure FeatureCollection
+    if(!data || !data.type) throw new Error('Invalid GeoJSON');
+    // build list of candidate names (for distractors) — extract names from features
+    const candidates = (data.features||[]).map(f => pickFeatureName(f)).filter(Boolean);
+
+    // create layer
+    geoLayer = L.geoJSON(data, {
+      style: defaultStyle,
+      onEachFeature: function(feature, layer){
+        // unique id: try to use feature id or name + index
+        const fName = pickFeatureName(feature);
+        const fId = (feature.id || (fName + '::' + Math.random().toString(36).slice(2,6)));
+        layer._fpName = fName;
+        layer._fid = fId;
+
+        // hover floating
+        applyHoverEffects(layer, fId);
+
+        // click => show quiz for this feature
+        layer.on('click', (e)=>{
+          playClick();
+          // if already guessed, just flash
+          if(guessed.has(fId)){
+            // small flash animation: temporarily change style
+            layer.setStyle({ fillOpacity:0.75 });
+            setTimeout(()=> layer.setStyle(correctStyle()), 350);
+            return;
+          }
+
+          // Build options: correct + 3 distractors
+          const correct = pickFeatureName(feature);
+          // pick distractors from candidates but exclude correct
+          const pool = candidates.filter(n => normalizeName(n) !== normalizeName(correct));
+          const distractors = shuffle(pool).slice(0,3);
+          // ensure at least 3 options (fallback)
+          while(distractors.length < 3){ distractors.push('—'); }
+
+          const opts = shuffle([correct, ...distractors.slice(0,3)]);
+          // show quiz overlay
+          lastQuestion = { featureLayer: layer, correctName: correct, allOptions: opts, featureId: fId };
+          showQuiz(correct, opts, feature);
+        });
+      }
+    }).addTo(map);
+
+    // fit bounds nicely for each mode
+    try{
+      const b = geoLayer.getBounds();
+      if(b && b.isValid && b.isValid()) {
+        // for provinces/pulau focus indonesia
+        if(currentMode === 'pulau' || currentMode === 'provinsi'){
+          map.setView([-2.5,118], 4.2);
+          map.fitBounds(b.pad(0.08));
+        } else if(currentMode === 'benua'){
+          map.setView([20,0],2);
+          map.fitBounds(b.pad(0.05));
+        } else {
+          map.setView([10,0],2);
+          map.fitBounds(b.pad(0.05));
+        }
+      }
+    }catch(e){}
+  }catch(err){
+    console.error('Error load geo:', err);
+    alert('Gagal memuat data peta. Coba jalankan via server lokal (python -m http.server). Error: '+err.message);
+  } finally {
+    loadCtrl.remove();
+  }
+}
+
+/* ---------- Quiz UI ---------- */
+function showQuiz(correctName, options, feature){
+  qcTitle.innerText = currentMode === 'benua' ? 'Benua apakah ini?' :
+                      currentMode === 'negara' ? 'Negara apakah ini?' :
+                      currentMode === 'pulau' ? 'Pulau apakah ini?' : 'Provinsi apakah ini?';
+
+  qcSub.innerText = 'Pilih satu jawaban yang benar (A–D)';
+  qcOptions.innerHTML = '';
+  qcRetry.style.display = 'none';
+  overlay.style.display = 'flex';
+  overlay.setAttribute('aria-hidden','false');
+
+  options.forEach(opt=>{
+    const div = document.createElement('button');
+    div.className = 'opt';
+    div.innerText = opt;
+    div.onclick = ()=> handleAnswer(opt);
+    qcOptions.appendChild(div);
+  });
+
+  // Save context
+  lastQuestion = { featureLayer: lastQuestion.featureLayer, correctName: correctName, allOptions: options, featureId: lastQuestion.featureId };
+}
+function hideQuiz(){
+  overlay.style.display = 'none';
+  overlay.setAttribute('aria-hidden','true');
+}
+
+/* ---------- Answer handling ---------- */
+function handleAnswer(selected){
+  const layer = lastQuestion.featureLayer;
+  const correct = lastQuestion.correctName;
+  // disabled if overlay closed
+  if(!layer) return;
+
+  const optButtons = qcOptions.querySelectorAll('.opt');
+  // mark selection
+  optButtons.forEach(b => {
+    if(b.innerText === selected){
+      // selected button immediate style update for feedback
+      b.classList.add(selected === correct ? 'correct' : 'wrong');
+    }
+  });
+
+  if(normalizeName(selected) === normalizeName(correct)){
+    // CORRECT
+    playCorrect();
+    guessed.add(lastQuestion.featureId);
+    // set style to green
+    try{ layer.setStyle(correctStyle()); }catch(e){}
+    score += 100;
+    scoreEl.innerText = 'Score: ' + score;
+    // small delay then close
+    setTimeout(()=> hideQuiz(), 650);
+  } else {
+    // WRONG
+    playWrong();
+    // show retry button
+    qcRetry.style.display = 'inline-block';
+  }
+}
+
+/* ---------- Reset ---------- */
+function resetGame(){
+  // clear guessed, reset score and reload current mode
+  score = 0; guessed.clear(); scoreEl.innerText = 'Score: 0';
+  if(geoLayer) map.removeLayer(geoLayer);
+  setMode(currentMode);
+}
+
+/* ---------- Start ---------- */
+setMode(currentMode);
+
+</script>
+</body>
+</html>
